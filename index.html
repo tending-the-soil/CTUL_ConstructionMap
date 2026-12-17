@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hennepin County Construction Tracker</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css" />
+<link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+
+<!-- ═══ Top Bar ═══ -->
+<div class="top-bar">
+  <h1>🏗️ Hennepin County Construction Tracker</h1>
+  <span class="sep"></span>
+  <span class="nav-link" id="site-count-badge">Loading…</span>
+</div>
+
+<!-- ═══ Stats ═══ -->
+<div class="stats-bar">
+  <div class="stat-card"><div class="value" id="stat-sites">—</div><div class="label">Total Sites</div></div>
+  <div class="stat-card"><div class="value" id="stat-companies">—</div><div class="label">Companies</div></div>
+  <div class="stat-card"><div class="value" id="stat-value">—</div><div class="label">Total Value</div></div>
+  <div class="stat-card"><div class="value" id="stat-active">—</div><div class="label">Active</div></div>
+  <div class="stat-card"><div class="value" id="stat-planned">—</div><div class="label">Planned</div></div>
+</div>
+
+<!-- ═══ Filters ═══ -->
+<div class="filter-bar">
+  <select id="filter-neighborhood"><option value="">All Neighborhoods</option></select>
+  <select id="filter-company"><option value="">All Companies</option></select>
+  <select id="filter-owner"><option value="">All Property Owners</option></select>
+  <select id="filter-status"><option value="">All Statuses</option>
+    <option value="Active">Active</option>
+    <option value="Planned">Planned</option>
+    <option value="On Hold">On Hold</option>
+    <option value="Completed">Completed</option>
+    <option value="Stalled">Stalled</option>
+    <option value="Demolished">Demolished</option>
+  </select>
+  <select id="filter-type"><option value="">All Types</option></select>
+  <input type="text" id="filter-search" placeholder="🔍 Search sites…">
+  <button class="btn btn-accent" onclick="openAddSiteModal()">+ Add Site</button>
+  <button class="btn btn-outline" onclick="exportCSV()">⬇ CSV</button>
+</div>
+
+<!-- ═══ Map ═══ -->
+<div id="map"></div>
+
+<!-- ═══ Detail Panel ═══ -->
+<div class="backdrop" id="backdrop" onclick="closeDetail()"></div>
+<div class="detail-overlay" id="detail-panel">
+  <div class="detail-header">
+    <h2 id="detail-title">Site Details</h2>
+    <button class="detail-close" onclick="closeDetail()">✕</button>
+  </div>
+  <div class="detail-body" id="detail-body"></div>
+</div>
+
+<!-- ═══ Add Site Modal ═══ -->
+<div class="modal-overlay" id="add-site-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2>➕ Add Construction Site</h2>
+      <button class="detail-close" onclick="closeAddSiteModal()">✕</button>
+    </div>
+    <div class="modal-body">
+      <label>Site Name / Project *</label>
+      <input id="new-name" placeholder="e.g. Cedar Avenue Reconstruction">
+      <label>Address *</label>
+      <input id="new-address" placeholder="e.g. Cedar Ave & Lake St, Minneapolis">
+      <label>Latitude *</label>
+      <input id="new-lat" type="number" step="any" placeholder="44.9488">
+      <label>Longitude *</label>
+      <input id="new-lng" type="number" step="any" placeholder="-93.2472">
+      <label>Neighborhood</label>
+      <input id="new-neighborhood" placeholder="e.g. South Minneapolis">
+      <label>Project Type</label>
+      <select id="new-type">
+        <option>Road/Infrastructure</option><option>Residential</option>
+        <option>Commercial</option><option>Mixed-Use</option>
+        <option>Transit</option><option>Public Facility</option>
+        <option>Bridge</option><option>Utility</option>
+      </select>
+      <label>Status</label>
+      <select id="new-status">
+        <option>Active</option><option>Planned</option><option>Completed</option>
+      </select>
+      <label>Construction Company</label>
+      <input id="new-company" placeholder="General contractor">
+      <label>Site Owner / Client</label>
+      <input id="new-site-owner" placeholder="e.g. Hennepin County">
+      <label>Estimated Value ($)</label>
+      <input id="new-value" type="number" placeholder="e.g. 5000000">
+      <label>Notes</label>
+      <textarea id="new-notes" placeholder="Project details…"></textarea>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeAddSiteModal()" style="margin-right:8px">Cancel</button>
+      <button class="btn btn-accent" onclick="submitNewSite()">Save Site</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
+<script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+<script src="js/sites.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
