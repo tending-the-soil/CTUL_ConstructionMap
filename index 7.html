@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hennepin County Construction Tracker</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css" />
+<style>
+:root {
+  --bg: #0f1117;
+  --surface: #1a1d27;
+  --surface2: #242836;
+  --border: #2e3345;
+  --text: #e4e6ef;
+  --text2: #9ba1b5;
+  --accent: #e87a1e;
+  --accent-light: #f59b4d;
+  --danger: #e74c3c;
+  --success: #2ecc71;
+  --info: #3498db;
+  --radius: 10px;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: var(--bg); color: var(--text); }
+
+/* ── Top bar ── */
+.top-bar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 20px;
+  background: linear-gradient(135deg, #1a1d27 0%, #242836 100%);
+  border-bottom: 1px solid var(--border);
+}
+.top-bar h1 { font-size: 1.15rem; font-weight: 600; }
+.sep { flex: 1; }
+.nav-link {
+  color: var(--text2); text-decoration: none; font-size: .85rem;
+  padding: 6px 12px; border-radius: 6px;
+}
+
+/* ── Stats bar ── */
+.stats-bar {
+  display: flex; gap: 10px; padding: 10px 20px;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+.stat-card {
+  background: var(--surface2); border-radius: 8px; padding: 10px 16px;
+  min-width: 130px; text-align: center;
+}
+.stat-card .value { font-size: 1.5rem; font-weight: 700; color: var(--accent); }
+.stat-card .label { font-size: .72rem; color: var(--text2); text-transform: uppercase; letter-spacing: .5px; }
+
+/* ── Filter bar ── */
+.filter-bar {
+  display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 20px;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.filter-bar select, .filter-bar input {
+  background: var(--surface2); color: var(--text); border: 1px solid var(--border);
+  padding: 7px 12px; border-radius: 6px; font-size: .82rem; min-width: 150px;
+}
+.filter-bar select:focus, .filter-bar input:focus { outline: none; border-color: var(--accent); }
+.btn {
+  padding: 7px 16px; border-radius: 6px; border: none;
+  font-size: .82rem; font-weight: 500; cursor: pointer; transition: .15s;
+}
+.btn-accent { background: var(--accent); color: #fff; }
+.btn-accent:hover { background: var(--accent-light); }
+.btn-outline { background: transparent; color: var(--text2); border: 1px solid var(--border); }
+.btn-outline:hover { border-color: var(--accent); color: var(--accent); }
+
+/* ── Map ── */
+#map { width: 100%; height: calc(100vh - 230px); min-height: 400px; }
+
+/* ── Detail Panel ── */
+.detail-overlay {
+  position: fixed; top: 0; right: 0; width: 420px; max-width: 90vw;
+  height: 100vh; background: var(--surface); border-left: 1px solid var(--border);
+  transform: translateX(100%); transition: transform .3s ease;
+  z-index: 10000; overflow-y: auto; display: flex; flex-direction: column;
+}
+.detail-overlay.open { transform: translateX(0); }
+.detail-header {
+  display: flex; align-items: center; gap: 10px;
+  padding: 16px 20px; border-bottom: 1px solid var(--border);
+  background: var(--surface2); position: sticky; top: 0; z-index: 1;
+}
+.detail-header h2 { font-size: 1rem; flex: 1; }
+.detail-close { background: none; border: none; color: var(--text2); font-size: 1.3rem; cursor: pointer; }
+.detail-body { padding: 16px 20px; flex: 1; }
+.detail-section { margin-bottom: 20px; }
+.detail-section h3 {
+  font-size: .78rem; text-transform: uppercase; letter-spacing: .5px;
+  color: var(--accent); margin-bottom: 8px; padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.detail-row {
+  display: flex; justify-content: space-between; padding: 5px 0;
+  font-size: .85rem; border-bottom: 1px solid rgba(255,255,255,.04);
+}
+.detail-row .lbl { color: var(--text2); }
+.detail-row .val { font-weight: 500; text-align: right; max-width: 55%; }
+
+/* ── Badges ── */
+.badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: .72rem; font-weight: 600; }
+.badge-active { background: rgba(46,204,113,.15); color: #2ecc71; }
+.badge-planned { background: rgba(52,152,219,.15); color: #3498db; }
+.badge-completed { background: rgba(155,161,181,.15); color: #9ba1b5; }
+.badge-onhold { background: rgba(241,196,15,.15); color: #f1c40f; }
+.badge-stalled { background: rgba(231,76,60,.15); color: #e74c3c; }
+.badge-demolished { background: rgba(142,68,173,.15); color: #8e44ad; }
+
+/* ── Backdrop ── */
+.backdrop {
+  position: fixed; inset: 0; background: rgba(0,0,0,.5);
+  z-index: 9999; opacity: 0; pointer-events: none; transition: .3s;
+}
+.backdrop.open { opacity: 1; pointer-events: auto; }
+
+/* ── Modal ── */
+.modal-overlay {
+  position: fixed; inset: 0; background: rgba(0,0,0,.6);
+  z-index: 20000; display: none; align-items: center; justify-content: center;
+}
+.modal-overlay.open { display: flex; }
+.modal {
+  background: var(--surface); border-radius: var(--radius); width: 520px;
+  max-width: 92vw; max-height: 85vh; overflow-y: auto; border: 1px solid var(--border);
+}
+.modal-header { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; }
+.modal-header h2 { flex: 1; font-size: 1rem; }
+.modal-body { padding: 20px; }
+.modal-body label { display: block; font-size: .8rem; color: var(--text2); margin-bottom: 4px; margin-top: 12px; }
+.modal-body label:first-child { margin-top: 0; }
+.modal-body input, .modal-body select, .modal-body textarea {
+  width: 100%; background: var(--surface2); color: var(--text);
+  border: 1px solid var(--border); padding: 8px 12px; border-radius: 6px; font-size: .85rem;
+}
+.modal-body textarea { min-height: 60px; resize: vertical; }
+.modal-footer { padding: 12px 20px; border-top: 1px solid var(--border); text-align: right; }
+
+/* ── Leaflet dark overrides ── */
+.leaflet-container { background: #1a1d27; }
+.leaflet-popup-content-wrapper {
+  background: var(--surface) !important; color: var(--text) !important;
+  border-radius: 8px !important; border: 1px solid var(--border);
+}
+.leaflet-popup-tip { background: var(--surface) !important; }
+.leaflet-popup-content { margin: 10px 14px !important; font-size: .85rem; }
+.leaflet-popup-content b { color: var(--accent); }
+
+/* ── Responsive ── */
+@media (max-width: 700px) {
+  .filter-bar { padding: 8px 10px; }
+  .stats-bar { padding: 8px 10px; }
+  .detail-overlay { width: 100vw; }
+}
+</style>
+</head>
+<body>
+
+<!-- Top Bar -->
+<div class="top-bar">
+  <h1>🏗️ Hennepin County Construction Tracker</h1>
+  <span class="sep"></span>
+  <span class="nav-link" id="site-count-badge">Loading…</span>
+</div>
+
+<!-- Stats -->
+<div class="stats-bar">
+  <div class="stat-card"><div class="value" id="stat-sites">—</div><div class="label">Total Sites</div></div>
+  <div class="stat-card"><div class="value" id="stat-companies">—</div><div class="label">Companies</div></div>
+  <div class="stat-card"><div class="value" id="stat-value">—</div><div class="label">Total Value</div></div>
+  <div class="stat-card"><div class="value" id="stat-active">—</div><div class="label">Active</div></div>
+  <div class="stat-card"><div class="value" id="stat-planned">—</div><div class="label">Planned</div></div>
+</div>
+
+<!-- Filters -->
+<div class="filter-bar">
+  <select id="filter-neighborhood"><option value="">All Neighborhoods</option></select>
+  <select id="filter-company"><option value="">All Companies</option></select>
+  <select id="filter-owner"><option value="">All Property Owners</option></select>
+  <select id="filter-status"><option value="">All Statuses</option>
+    <option value="Active">Active</option>
+    <option value="Planned">Planned</option>
+    <option value="On Hold">On Hold</option>
+    <option value="Completed">Completed</option>
+    <option value="Stalled">Stalled</option>
+    <option value="Demolished">Demolished</option>
+  </select>
+  <select id="filter-type"><option value="">All Types</option></select>
+  <input type="text" id="filter-search" placeholder="🔍 Search sites…">
+  <button class="btn btn-accent" onclick="openAddSiteModal()">+ Add Site</button>
+  <button class="btn btn-outline" onclick="exportCSV()">⬇ CSV</button>
+</div>
+
+<!-- Map -->
+<div id="map"></div>
+
+<!-- Detail Panel -->
+<div class="backdrop" id="backdrop" onclick="closeDetail()"></div>
+<div class="detail-overlay" id="detail-panel">
+  <div class="detail-header">
+    <h2 id="detail-title">Site Details</h2>
+    <button class="detail-close" onclick="closeDetail()">✕</button>
+  </div>
+  <div class="detail-body" id="detail-body"></div>
+</div>
+
+<!-- Add Site Modal -->
+<div class="modal-overlay" id="add-site-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2>➕ Add Construction Site</h2>
+      <button class="detail-close" onclick="closeAddSiteModal()">✕</button>
+    </div>
+    <div class="modal-body">
+      <label>Site Name / Project *</label>
+      <input id="new-name" placeholder="e.g. Cedar Avenue Reconstruction">
+      <label>Address *</label>
+      <input id="new-address" placeholder="e.g. Cedar Ave & Lake St, Minneapolis">
+      <label>Latitude *</label>
+      <input id="new-lat" type="number" step="any" placeholder="44.9488">
+      <label>Longitude *</label>
+      <input id="new-lng" type="number" step="any" placeholder="-93.2472">
+      <label>Neighborhood</label>
+      <input id="new-neighborhood" placeholder="e.g. South Minneapolis">
+      <label>Project Type</label>
+      <select id="new-type">
+        <option>Road/Infrastructure</option><option>Residential</option>
+        <option>Commercial</option><option>Mixed-Use</option>
+        <option>Transit</option><option>Public Facility</option>
+        <option>Bridge</option><option>Utility</option>
+      </select>
+      <label>Status</label>
+      <select id="new-status">
+        <option>Active</option><option>Planned</option><option>Completed</option>
+      </select>
+      <label>Construction Company</label>
+      <input id="new-company" placeholder="General contractor">
+      <label>Site Owner / Client</label>
+      <input id="new-site-owner" placeholder="e.g. Hennepin County">
+      <label>Estimated Value ($)</label>
+      <input id="new-value" type="number" placeholder="e.g. 5000000">
+      <label>Notes</label>
+      <textarea id="new-notes" placeholder="Project details…"></textarea>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeAddSiteModal()" style="margin-right:8px">Cancel</button>
+      <button class="btn btn-accent" onclick="submitNewSite()">Save Site</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
+<script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+<script>
+// ═══════════════════════════════════════════════════════════════
+// SEED DATA — 123 Hennepin County Construction Projects
+// Last updated: December 2026
+// To add projects, append to this array or use the + Add Site button
+// ═══════════════════════════════════════════════════════════════
+
+const SEED_SITES = [
+  { name: "Cedar Avenue Reconstruction", address: "Cedar Ave, Lake St to 24th St, Minneapolis", lat: 44.9488, lng: -93.2472, neighborhood: "South Minneapolis", type: "Road/Infrastructure", status: "Active", company: "Hennepin County Public Works", siteOwner: "Hennepin County", value: 15000000, notes: "Full road reconstruction between Lake St and 24th St. Closed during 2026-2027 construction seasons." },
+  { name: "Franklin Avenue Reconstruction", address: "Franklin Ave, Lyndale to Chicago Ave, Minneapolis", lat: 44.9627, lng: -93.2680, neighborhood: "South Minneapolis", type: "Road/Infrastructure", status: "Active", company: "Hennepin County Public Works", siteOwner: "Hennepin County / City of Minneapolis", value: 20000000, notes: "Reconstruction from Lyndale Ave to Chicago Ave. Spring 2026 through fall 2027." },
+  { name: "Lowry Avenue Reconstruction Phase 3", address: "Lowry Ave, Marshall St to Washington St, Minneapolis", lat: 44.9985, lng: -93.2787, neighborhood: "Northeast Minneapolis", type: "Road/Infrastructure", status: "Active", company: "Hennepin County Public Works", siteOwner: "Hennepin County", value: 12000000, notes: "Phase 3: Marshall Street to Washington Street. 2026 construction season." },
+  { name: "Hennepin Avenue Safety Improvements", address: "Hennepin Ave, Washington Ave to Hennepin Bridge, Minneapolis", lat: 44.9815, lng: -93.2718, neighborhood: "Downtown Minneapolis", type: "Road/Infrastructure", status: "Planned", company: "TBD", siteOwner: "Hennepin County", value: 8000000, notes: "Repave and restripe. Design completed summer 2025, construction 2026 season." },
+  { name: "Nicollet Avenue Bridge & Roadway", address: "Nicollet Ave at Lake St, Minneapolis", lat: 44.9489, lng: -93.2782, neighborhood: "South Minneapolis", type: "Bridge", status: "Active", company: "City of Minneapolis Public Works", siteOwner: "City of Minneapolis", value: 18000000, notes: "Bridge replacement over Greenway, roadway work continuing spring/summer 2026." },
+  { name: "Hwy 55/Hiawatha Ave Pedestrian Safety", address: "Hwy 55 at 46th St E, Minneapolis", lat: 44.9245, lng: -93.2383, neighborhood: "South Minneapolis", type: "Road/Infrastructure", status: "Active", company: "MnDOT", siteOwner: "MnDOT", value: 5000000, notes: "Pedestrian safety and accessibility improvements at 45th and 46th St intersections. 2026-2027." },
+  { name: "I-394 Bridge and Ramp Repairs", address: "I-394, Minneapolis/Golden Valley", lat: 44.9735, lng: -93.3088, neighborhood: "West Minneapolis", type: "Road/Infrastructure", status: "Active", company: "MnDOT", siteOwner: "MnDOT", value: 35000000, notes: "Bridge and ramp repairs with lane reductions through fall 2026." },
+  { name: "George Floyd Square Renovation", address: "38th St & Chicago Ave, Minneapolis", lat: 44.9342, lng: -93.2616, neighborhood: "South Minneapolis", type: "Road/Infrastructure", status: "Active", company: "City of Minneapolis Public Works", siteOwner: "City of Minneapolis", value: 10000000, notes: "Part of $323M 2026 construction plan. Construction began June 2026." },
+  { name: "1st Ave S Reconstruction", address: "1st Ave S, Grant St to Franklin Ave, Minneapolis", lat: 44.9650, lng: -93.2695, neighborhood: "South Minneapolis", type: "Road/Infrastructure", status: "Active", company: "City of Minneapolis Public Works", siteOwner: "City of Minneapolis", value: 12000000, notes: "Final connection from Lake Street to Downtown. Construction began April 27, 2026." },
+  { name: "10th Ave S Greenway Bridge Restoration", address: "10th Ave S at Midtown Greenway, Minneapolis", lat: 44.9485, lng: -93.2607, neighborhood: "South Minneapolis", type: "Bridge", status: "Active", company: "HCRRA / City of Minneapolis", siteOwner: "Hennepin County Regional Railroad Authority", value: 3300000, notes: "1914 bridge restoration. Expected completion December 2026." },
+  { name: "Pillsbury Ave Greenway Bridge Restoration", address: "Pillsbury Ave S at Midtown Greenway, Minneapolis", lat: 44.9483, lng: -93.2672, neighborhood: "South Minneapolis", type: "Bridge", status: "Active", company: "HCRRA / City of Minneapolis", siteOwner: "Hennepin County Regional Railroad Authority", value: 3000000, notes: "1914 bridge restoration over Midtown Greenway." },
+  { name: "1st Ave S Greenway Bridge Restoration", address: "1st Ave S at Midtown Greenway, Minneapolis", lat: 44.9487, lng: -93.2697, neighborhood: "South Minneapolis", type: "Bridge", status: "Active", company: "HCRRA / City of Minneapolis", siteOwner: "Hennepin County Regional Railroad Authority", value: 3000000, notes: "1914 bridge restoration over Midtown Greenway." },
+  { name: "North Commons Park Fieldhouse", address: "North Commons Park, Minneapolis", lat: 44.9992, lng: -93.2918, neighborhood: "North Minneapolis", type: "Public Facility", status: "Active", company: "TBD", siteOwner: "City of Minneapolis / Minneapolis Parks", value: 35000000, notes: "$35M investment: new fieldhouse, fields, water park. Under construction." },
+  { name: "Spring Manor Highrise Addition", address: "Spring Manor, Minneapolis", lat: 44.9550, lng: -93.2650, neighborhood: "South Minneapolis", type: "Residential", status: "Active", company: "Minneapolis Public Housing Authority", siteOwner: "MPHA", value: 40000000, notes: "Largest redevelopment of public housing in city history. Four-story addition." },
+  { name: "NACC & Housing – Franklin Ave", address: "1215 Franklin Ave E, Minneapolis", lat: 44.9630, lng: -93.2528, neighborhood: "South Minneapolis", type: "Mixed-Use", status: "Active", company: "TBD", siteOwner: "Native American Community Clinic", value: 29600000, notes: "New construction of clinic and 83 affordable housing units." },
+  { name: "Opportunity Crossing (former Wells Fargo)", address: "Nicollet Ave & Lake St, Minneapolis", lat: 44.9490, lng: -93.2780, neighborhood: "South Minneapolis", type: "Residential", status: "Active", company: "TBD", siteOwner: "City of Minneapolis", value: 25000000, notes: "Affordable housing complex on former Wells Fargo site destroyed in 2020." },
+  { name: "New Nicollet (former Kmart site)", address: "2600 Nicollet Ave, Minneapolis", lat: 44.9578, lng: -93.2782, neighborhood: "South Minneapolis", type: "Mixed-Use", status: "Planned", company: "Trellis (nonprofit developer)", siteOwner: "City of Minneapolis", value: 50000000, notes: "Phase 1: affordable housing, commercial, nonprofit, parks space. Trellis selected 2026." },
+  { name: "MCTC Parking Ramp Renovation", address: "Minneapolis Community & Technical College, Minneapolis", lat: 44.9710, lng: -93.2810, neighborhood: "Downtown Minneapolis", type: "Commercial", status: "Active", company: "TBD", siteOwner: "MN State / MCTC", value: 8000000, notes: "Parking ramp renovation. Construction began June 2026." },
+  { name: "West River Road Phase 2", address: "West River Road, North Minneapolis", lat: 44.9985, lng: -93.2740, neighborhood: "North Minneapolis", type: "Road/Infrastructure", status: "Active", company: "City of Minneapolis Public Works", siteOwner: "City of Minneapolis", value: 10000000, notes: "Within Upper Harbor Terminal development area. Construction 2026." },
+  { name: "Metro Green Line Extension (Southwest LRT)", address: "Minneapolis to Eden Prairie", lat: 44.9400, lng: -93.3800, neighborhood: "Southwest Hennepin", type: "Transit", status: "Active", company: "Metropolitan Council", siteOwner: "Metropolitan Council", value: 2700000000, notes: "14.5-mile light rail from Minneapolis to Eden Prairie. Under construction." },
+  { name: "Beltline Station Mixed-Use", address: "Beltline Blvd, St. Louis Park", lat: 44.9315, lng: -93.3515, neighborhood: "St. Louis Park", type: "Mixed-Use", status: "Active", company: "Sherman Associates", siteOwner: "Sherman Associates", value: 130000000, notes: "380 homes, mixed-use transit-oriented development adjacent to future Southwest LRT station." },
+  { name: "Eden Prairie Road Safety Improvements", address: "Eden Prairie Rd, Excelsior Blvd to W 62nd St", lat: 44.9150, lng: -93.4530, neighborhood: "Eden Prairie / Minnetonka", type: "Road/Infrastructure", status: "Planned", company: "Hennepin County Public Works", siteOwner: "Hennepin County", value: 6000000, notes: "Repave and restripe County Road 4. Construction planned 2026 season." },
+  { name: "Excelsior Boulevard Safety Improvements", address: "Excelsior Blvd, Eden Prairie Rd to Church Ln, Minnetonka", lat: 44.9280, lng: -93.4360, neighborhood: "Minnetonka", type: "Road/Infrastructure", status: "Planned", company: "Hennepin County Public Works", siteOwner: "Hennepin County / City of Minnetonka", value: 5000000, notes: "Repave County Road 3." },
+  { name: "Hwy 12 Reconstruction", address: "Highway 12, Wayzata to Minnetonka", lat: 44.9640, lng: -93.5050, neighborhood: "Wayzata / Minnetonka", type: "Road/Infrastructure", status: "Active", company: "MnDOT", siteOwner: "MnDOT", value: 50000000, notes: "$50M reconstruction including resurfacing, ramp repairs, accessibility upgrades." },
+  { name: "County Road 92 Improvements", address: "County Road 92, Greenfield/Independence", lat: 45.1050, lng: -93.6980, neighborhood: "Greenfield / Independence", type: "Road/Infrastructure", status: "Active", company: "Hennepin County Public Works", siteOwner: "Hennepin County", value: 4000000, notes: "County road improvements." },
+  { name: "Lead Water Service Line Replacement", address: "Various locations, Minneapolis", lat: 44.9630, lng: -93.2680, neighborhood: "Citywide Minneapolis", type: "Utility", status: "Active", company: "City of Minneapolis Public Works", siteOwner: "City of Minneapolis", value: 30000000, notes: "1,827 lead water service lines to be replaced across the city in 2026." },
+  { name: "Data Center Remodel – 1001 3rd S", address: "1001 3rd St S, Minneapolis", lat: 44.9710, lng: -93.2560, neighborhood: "Downtown Minneapolis", type: "Commercial", status: "Active", company: "TBD", siteOwner: "TBD", value: 50400000, notes: "$50.4M mechanical upgrade and remodel of existing data center." },
+  { name: "The Ruckus (North Minneapolis)", address: "West Broadway, Minneapolis", lat: 45.0010, lng: -93.2970, neighborhood: "North Minneapolis", type: "Mixed-Use", status: "Active", company: "TBD", siteOwner: "TBD", value: 11500000, notes: "$11.5M renovation of vacant commercial building into mixed-use development." },
+  { name: "Hennepin County Energy Center Abatement", address: "Hennepin County Energy Center, Minneapolis", lat: 44.9770, lng: -93.2650, neighborhood: "Downtown Minneapolis", type: "Public Facility", status: "Active", company: "TBD", siteOwner: "Hennepin County", value: 5000000, notes: "Asbestos abatement project at Hennepin County Energy Center." },
+  { name: "Upper Harbor CPAC Amphitheater", address: "Upper Harbor Terminal, N Minneapolis", lat: 45.0070, lng: -93.2730, neighborhood: "North Minneapolis", type: "Public Facility", status: "Active", company: "Kraus-Anderson / Zuri 3 JV", siteOwner: "City of Minneapolis / CPAC", value: 100000000, notes: "8,000-seat amphitheater. Broke ground May 2026, 500+ construction jobs." },
+  { name: "Upper Harbor Regional Park", address: "Upper Harbor Terminal, N Minneapolis", lat: 45.0060, lng: -93.2740, neighborhood: "North Minneapolis", type: "Public Facility", status: "Active", company: "Minneapolis Park & Recreation Board", siteOwner: "MPRB", value: 20000000, notes: "Regional park construction finishing 2026." },
+  { name: "Upper Harbor Parcel 6A Apartments", address: "Upper Harbor Terminal, N Minneapolis", lat: 45.0055, lng: -93.2720, neighborhood: "North Minneapolis", type: "Residential", status: "Active", company: "TBD", siteOwner: "City of Minneapolis", value: 30000000, notes: "212-unit apartment building in Upper Harbor redevelopment district." },
+  { name: "Wirth on the Woods / Theodore Apartment", address: "Near Theodore Wirth Park, Minneapolis", lat: 44.9950, lng: -93.3100, neighborhood: "North Minneapolis", type: "Residential", status: "Active", company: "TBD", siteOwner: "TBD", value: 20000000, notes: "$20M project, 100 units near Theodore Wirth Park." },
+  { name: "38th & Chicago Re-Envisioned", address: "38th St & Chicago Ave, Minneapolis", lat: 44.9342, lng: -93.2616, neighborhood: "South Minneapolis", type: "Road/Infrastructure", status: "Active", company: "City of Minneapolis Public Works", siteOwner: "City of Minneapolis", value: 15000000, notes: "Reconstruct 0.5mi of Chicago Ave and 38th St. Closed to vehicular traffic June 8, 2026 through late 2027." },
+  { name: "35th Ave N Flood Mitigation", address: "35th Ave N, Minneapolis", lat: 45.0120, lng: -93.3050, neighborhood: "North Minneapolis", type: "Utility", status: "Active", company: "City of Minneapolis Public Works", siteOwner: "City of Minneapolis", value: 8000000, notes: "Underground stormwater pipes to reduce street and home flooding." },
+  { name: "42nd St E Intersection Safety Improvements", address: "42nd St between Nicollet Ave S and Bloomington Ave S", lat: 44.9222, lng: -93.2650, neighborhood: "South Minneapolis", type: "Road/Infrastructure", status: "Active", company: "City of Minneapolis Public Works", siteOwner: "City of Minneapolis", value: 5000000, notes: "Safety improvements at 6 intersections along 42nd St." },
+  { name: "42nd St E Alley Storm Sewer", address: "42nd St E, Chicago Ave to 14th Ave S", lat: 44.9222, lng: -93.2580, neighborhood: "South Minneapolis", type: "Utility", status: "Active", company: "City of Minneapolis Public Works", siteOwner: "City of Minneapolis", value: 3000000, notes: "Replace failing and undersized storm sewer near 42nd St E." },
+  { name: "Dinkytown Pedestrian Improvements", address: "Dinkytown, I-35W to 15th Ave SE", lat: 44.9820, lng: -93.2340, neighborhood: "Northeast Minneapolis", type: "Road/Infrastructure", status: "Active", company: "City of Minneapolis", siteOwner: "City of Minneapolis", value: 4000000, notes: "Pedestrian safety and accessibility improvements. Summer 2026." },
+  { name: "Nicollet Avenue Reopening", address: "Nicollet Ave, Lake St to Cecil Newman Ln", lat: 44.9500, lng: -93.2782, neighborhood: "South Minneapolis", type: "Road/Infrastructure", status: "Active", company: "City of Minneapolis Public Works", siteOwner: "City of Minneapolis", value: 12000000, notes: "Re-open Nicollet Avenue between Lake Street and Cecil Newman Lane." },
+  { name: "Logan Park Industrial / Quincy Street", address: "Quincy St NE, Minneapolis", lat: 44.9980, lng: -93.2510, neighborhood: "Northeast Minneapolis", type: "Road/Infrastructure", status: "Planned", company: "City of Minneapolis Public Works", siteOwner: "City of Minneapolis", value: 9500000, notes: "Street reconstruction in Logan Park Industrial area including Quincy Street brick paving." },
+  { name: "10th Ave S Bridge over Midtown Greenway", address: "10th Ave S at Midtown Greenway", lat: 44.9485, lng: -93.2607, neighborhood: "South Minneapolis", type: "Bridge", status: "Active", company: "City of Minneapolis Public Works", siteOwner: "City of Minneapolis", value: 4000000, notes: "Improve condition and safety of 10th Ave S bridge." },
+  { name: "Lyndale Ave N Intersection Improvements", address: "Lyndale Ave N, Minneapolis", lat: 44.9950, lng: -93.2890, neighborhood: "North Minneapolis", type: "Road/Infrastructure", status: "Active", company: "City of Minneapolis Public Works", siteOwner: "City of Minneapolis", value: 3000000, notes: "Intersection safety improvements on Lyndale Ave N." },
+  { name: "Lead Service Line Replacement — Phase 2026", address: "Various locations, Minneapolis", lat: 44.9700, lng: -93.2800, neighborhood: "Citywide Minneapolis", type: "Utility", status: "Active", company: "City of Minneapolis Water", siteOwner: "City of Minneapolis", value: 30000000, notes: "1,827 lead water service lines replaced across the city in 2026 season." },
+  { name: "Spring Manor Highrise Rehabilitation", address: "Spring Manor, Minneapolis", lat: 44.9550, lng: -93.2650, neighborhood: "South Minneapolis", type: "Residential", status: "Active", company: "Minneapolis Public Housing Authority", siteOwner: "MPHA", value: 78000000, notes: "$78M rehab of 221 existing units plus new 4-story building with 15 accessible units." },
+  { name: "3120 Washburn Ave Affordable Housing", address: "3120 Washburn Ave S, Minneapolis", lat: 44.9410, lng: -93.3020, neighborhood: "South Minneapolis", type: "Residential", status: "Active", company: "TBD", siteOwner: "TBD", value: 17800000, notes: "$17.8M, 60 new affordable units, 6-story building." },
+  { name: "3045 Hennepin Ave Apartments", address: "3045 Hennepin Ave, Minneapolis", lat: 44.9538, lng: -93.2988, neighborhood: "Uptown", type: "Residential", status: "Active", company: "TBD", siteOwner: "TBD", value: 30000000, notes: "228-unit apartment building. Permit issued August 2026." },
+  { name: "Van White Memorial Blvd Construction", address: "Van White Memorial Blvd, Minneapolis", lat: 44.9750, lng: -93.3000, neighborhood: "Near North / Bryn Mawr", type: "Road/Infrastructure", status: "Active", company: "City of Minneapolis", siteOwner: "City of Minneapolis", value: 8000000, notes: "Street construction underway spring 2026." },
+  { name: "North Commons Park Concessions Building", address: "North Commons Park, Minneapolis", lat: 44.9992, lng: -93.2918, neighborhood: "North Minneapolis", type: "Public Facility", status: "Active", company: "TBD", siteOwner: "Minneapolis Parks", value: 912000, notes: "Outdoor masonry concessions building. $912K permit." },
+  { name: "I-494 Edina to Richfield Reconstruction", address: "I-494, Edina / Bloomington / Richfield", lat: 44.8780, lng: -93.3400, neighborhood: "Edina / Richfield / Bloomington", type: "Road/Infrastructure", status: "Active", company: "MnDOT", siteOwner: "MnDOT", value: 377410000, notes: "$377.41M total. Phase 1 March 2023 - Nov 2026. Interchange reconstruction, bridge repair, E-ZPass lanes, noise walls." },
+  { name: "Hwy 12 Wayzata-Minnetonka Reconstruction", address: "Hwy 12, Wayzata to Minnetonka", lat: 44.9640, lng: -93.5050, neighborhood: "Wayzata / Minnetonka", type: "Road/Infrastructure", status: "Active", company: "MnDOT", siteOwner: "MnDOT", value: 50000000, notes: "$50M reconstruction. April-September 2026." },
+  { name: "Hwy 62 Rosland Park Pedestrian Bridge", address: "Hwy 62 near Valley View Rd, Edina", lat: 44.8870, lng: -93.3480, neighborhood: "Edina", type: "Bridge", status: "Active", company: "City of Edina", siteOwner: "City of Edina / MnDOT", value: 3200000, notes: "Replace Hwy 62 pedestrian bridge. April-October 2026." },
+  { name: "Hwy 77 Bridge Repairs (MN River to American Blvd)", address: "Hwy 77, Eagan to Bloomington", lat: 44.8400, lng: -93.2510, neighborhood: "Bloomington / Eagan", type: "Bridge", status: "Active", company: "MnDOT", siteOwner: "MnDOT", value: 51698000, notes: "Repair 10 bridges on Hwy 77. May 2026-May 2027." },
+  { name: "Hwy 13/Nicollet Ave Interchange", address: "Hwy 13 at Nicollet Ave, Burnsville/Bloomington", lat: 44.7980, lng: -93.2810, neighborhood: "Burnsville / Bloomington", type: "Road/Infrastructure", status: "Planned", company: "MnDOT", siteOwner: "MnDOT", value: 50500000, notes: "Build new interchange. September 2026 - July 2028." },
+  { name: "University Ave NE / Hwy 47 Reconstruction", address: "University Ave NE, Central Ave to 27th Ave NE", lat: 44.9970, lng: -93.2460, neighborhood: "Northeast Minneapolis", type: "Road/Infrastructure", status: "Planned", company: "MnDOT", siteOwner: "MnDOT", value: 11500000, notes: "Reconstruct Hwy 47/University Ave NE. 2026-2027." },
+  { name: "University Ave SE & 4th St SE at I-35W", address: "University Ave SE & 4th St SE near I-35W, Minneapolis", lat: 44.9810, lng: -93.2360, neighborhood: "Southeast Minneapolis", type: "Road/Infrastructure", status: "Active", company: "MnDOT", siteOwner: "MnDOT", value: 15000000, notes: "Reconstruct University Ave SE and 4th St SE. Design-build letting April 2026." },
+  { name: "Hwy 55 Olson Memorial Resurfacing", address: "Hwy 55, Hwy 100 to N Thomas Ave", lat: 44.9780, lng: -93.3200, neighborhood: "Golden Valley / Near North", type: "Road/Infrastructure", status: "Active", company: "MnDOT", siteOwner: "MnDOT", value: 8000000, notes: "Resurface Hwy 55 (Olson Memorial Pkwy), construct trail and improve accessibility." },
+  { name: "Hwy 7 Resurfacing (Shorewood/Minnetonka)", address: "Hwy 7, Carver County line to Christmas Lake Rd", lat: 44.9100, lng: -93.5600, neighborhood: "Shorewood / Minnetonka", type: "Road/Infrastructure", status: "Active", company: "MnDOT", siteOwner: "MnDOT", value: 5000000, notes: "Resurface Hwy 7 and install cable median barrier." },
+  { name: "Park & Portland Safety Improvements", address: "Park Ave & Portland Ave, I-94 to 46th St", lat: 44.9500, lng: -93.2650, neighborhood: "South Minneapolis", type: "Road/Infrastructure", status: "Active", company: "Hennepin County Public Works", siteOwner: "Hennepin County", value: 10000000, notes: "Safety improvements along Park and Portland corridors." },
+  { name: "Nicollet Ave Reconstruction (Bloomington/Richfield)", address: "Nicollet Ave, Bloomington/Richfield (CR 52)", lat: 44.8700, lng: -93.2780, neighborhood: "Bloomington / Richfield", type: "Road/Infrastructure", status: "Planned", company: "Hennepin County Public Works", siteOwner: "Hennepin County", value: 15000000, notes: "County Road 52 reconstruction." },
+  { name: "Sunset Drive Reconstruction (Orono/Spring Park)", address: "Sunset Dr (CR 51), Orono/Spring Park", lat: 44.9400, lng: -93.6200, neighborhood: "Orono / Spring Park", type: "Road/Infrastructure", status: "Planned", company: "Hennepin County Public Works", siteOwner: "Hennepin County", value: 8000000, notes: "County Road 51 reconstruction." },
+  { name: "Golden Valley Road Trail Construction", address: "Golden Valley Rd (CR 66), Douglas Dr to Theodore Wirth Pkwy", lat: 44.9850, lng: -93.3500, neighborhood: "Golden Valley", type: "Road/Infrastructure", status: "Active", company: "Three Rivers Park District", siteOwner: "Hennepin County / Three Rivers", value: 4000000, notes: "Trail construction along CR 66." },
+  { name: "Hemlock Lane & Elm Creek Blvd Intersection", address: "Hemlock Ln (CR 61) at Elm Creek Blvd (CR 130)", lat: 45.0950, lng: -93.4350, neighborhood: "Maple Grove", type: "Road/Infrastructure", status: "Planned", company: "Hennepin County Public Works", siteOwner: "Hennepin County", value: 5000000, notes: "Intersection improvements at CR 61 and CR 130." },
+  { name: "Winnetka Ave Safety Improvements", address: "Winnetka Ave (CR 156), New Hope/Golden Valley", lat: 44.9850, lng: -93.3680, neighborhood: "New Hope / Golden Valley", type: "Road/Infrastructure", status: "Active", company: "Hennepin County Public Works", siteOwner: "Hennepin County", value: 6000000, notes: "Safety improvements on Winnetka Ave." },
+  { name: "Minnetonka Blvd Reconstruction Phase 2", address: "Minnetonka Blvd, St. Louis Park", lat: 44.9410, lng: -93.3600, neighborhood: "St. Louis Park", type: "Road/Infrastructure", status: "Active", company: "City of St. Louis Park", siteOwner: "City of St. Louis Park", value: 7760000, notes: "$7.76M road reconstruction phase 2." },
+  { name: "Cedar Lake Rd & Louisiana Ave Improvements", address: "Cedar Lake Rd & Louisiana Ave, St. Louis Park", lat: 44.9550, lng: -93.3480, neighborhood: "St. Louis Park", type: "Road/Infrastructure", status: "Active", company: "City of St. Louis Park", siteOwner: "City of St. Louis Park", value: 5000000, notes: "Road improvements 2024-2026." },
+  { name: "Terase Mixed-Use Development", address: "5401 Gamble Dr, St. Louis Park", lat: 44.9370, lng: -93.3720, neighborhood: "St. Louis Park", type: "Mixed-Use", status: "Active", company: "TBD", siteOwner: "TBD", value: 40000000, notes: "223-unit mixed-use development. Broke ground early 2026." },
+  { name: "Brooklyn Park 2026 Street Reconstruction", address: "Various streets, Brooklyn Park", lat: 45.0940, lng: -93.3560, neighborhood: "Brooklyn Park", type: "Road/Infrastructure", status: "Active", company: "City of Brooklyn Park", siteOwner: "City of Brooklyn Park", value: 10000000, notes: "Annual street reconstruction program, 2026 season." },
+  { name: "Brooklyn Park Safe Routes to School", address: "Various locations, Brooklyn Park", lat: 45.0900, lng: -93.3500, neighborhood: "Brooklyn Park", type: "Road/Infrastructure", status: "Active", company: "City of Brooklyn Park", siteOwner: "City of Brooklyn Park", value: 3000000, notes: "Pedestrian safety improvements near schools." },
+  { name: "109th Ave N Reconstruction (Brooklyn Park)", address: "109th Ave N, Brooklyn Park", lat: 45.1150, lng: -93.3800, neighborhood: "Brooklyn Park", type: "Road/Infrastructure", status: "Active", company: "City of Brooklyn Park", siteOwner: "City of Brooklyn Park", value: 5000000, notes: "Street reconstruction on 109th Ave N." },
+  { name: "Shingle Creek Remeander (Brooklyn Park)", address: "Shingle Creek, Brooklyn Park", lat: 45.1000, lng: -93.3650, neighborhood: "Brooklyn Park", type: "Utility", status: "Active", company: "City of Brooklyn Park", siteOwner: "City of Brooklyn Park", value: 4000000, notes: "Creek restoration and remeander project." },
+  { name: "Hennepin County Recycling Recovery Facility", address: "Brooklyn Park", lat: 45.1100, lng: -93.3400, neighborhood: "Brooklyn Park", type: "Public Facility", status: "Active", company: "Hennepin County", siteOwner: "Hennepin County", value: 26000000, notes: "$26M state bonding for recycling recovery facility." },
+  { name: "Old Shakopee Rd/24th Ave Overlay (Bloomington)", address: "Old Shakopee Rd at 24th Ave, Bloomington", lat: 44.8300, lng: -93.3000, neighborhood: "Bloomington", type: "Road/Infrastructure", status: "Active", company: "City of Bloomington", siteOwner: "City of Bloomington", value: 3000000, notes: "Road overlay project. Construction fall 2026." },
+  { name: "Plymouth Station 73 TRIP Project", address: "Hwy 55 & CR 73, Plymouth", lat: 45.0200, lng: -93.4500, neighborhood: "Plymouth", type: "Road/Infrastructure", status: "Active", company: "City of Plymouth / MnDOT", siteOwner: "City of Plymouth", value: 8000000, notes: "Transportation Revolving Investment Program project." },
+  { name: "Eden Prairie Road Reconstruction (CR 4)", address: "Eden Prairie Rd, W 62nd St to Sheldon Ave", lat: 44.9000, lng: -93.4600, neighborhood: "Eden Prairie", type: "Road/Infrastructure", status: "Active", company: "Hennepin County", siteOwner: "Hennepin County", value: 6000000, notes: "County Road 4 reconstruction." },
+  { name: "Xenium Lane Improvements (Plymouth)", address: "Xenium Ln (CR 61), Arthur St to 26th Ave N, Plymouth", lat: 45.0300, lng: -93.4350, neighborhood: "Plymouth", type: "Road/Infrastructure", status: "Active", company: "Hennepin County", siteOwner: "Hennepin County", value: 5000000, notes: "Road improvements on County Road 61." },
+  { name: "METRO F Line BRT (Central Ave NE)", address: "Central Ave NE, Minneapolis to Fridley", lat: 45.0200, lng: -93.2470, neighborhood: "Northeast Minneapolis / Columbia Heights", type: "Transit", status: "Planned", company: "Metro Transit / Hennepin County", siteOwner: "Metropolitan Council", value: 60000000, notes: "METRO F Line arterial BRT and Central Ave NE rebuild." },
+  { name: "Downtown Special Trackwork Rehab", address: "Downtown Minneapolis LRT tracks", lat: 44.9780, lng: -93.2700, neighborhood: "Downtown Minneapolis", type: "Transit", status: "Active", company: "Metro Transit", siteOwner: "Metropolitan Council", value: 5000000, notes: "Light rail special trackwork rehabilitation downtown." },
+  { name: "West Broadway Ave Reconstruction", address: "West Broadway Ave, Minneapolis", lat: 45.0010, lng: -93.2970, neighborhood: "North Minneapolis", type: "Road/Infrastructure", status: "Planned", company: "City of Minneapolis / Hennepin County", siteOwner: "City of Minneapolis", value: 15000000, notes: "Major reconstruction of West Broadway Ave." },
+  { name: "Golden Valley 2026 PMP Projects", address: "10th Ave, Lewis Rd, Boone Ave, Golden Valley", lat: 44.9870, lng: -93.3600, neighborhood: "Golden Valley", type: "Road/Infrastructure", status: "Active", company: "City of Golden Valley", siteOwner: "City of Golden Valley", value: 3000000, notes: "Pavement Management Program. Spring 2026." },
+  { name: "Grain Exchange Conversion", address: "400 S 4th St, Minneapolis", lat: 44.9778, lng: -93.2650, neighborhood: "Downtown East", type: "Mixed-Use", status: "Planned", company: "Sherman Associates", siteOwner: "Sherman Associates", value: 120000000, notes: "$120M conversion of historic Minneapolis Grain Exchange into 232 apartments." },
+  { name: "North Loop Office-to-Apartment Conversion", address: "210 N 1st St, Minneapolis", lat: 44.9850, lng: -93.2710, neighborhood: "North Loop", type: "Residential", status: "Active", company: "Schafer Richardson", siteOwner: "Schafer Richardson", value: 21000000, notes: "$21M conversion above Spoon & Stable into 42 market-rate apartments." },
+  { name: "Wells Fargo Campus Redevelopment", address: "2701 Wells Fargo Way, Minneapolis", lat: 44.9290, lng: -93.2440, neighborhood: "South Minneapolis", type: "Mixed-Use", status: "Planned", company: "Novarum Development Partners / DJR Architecture", siteOwner: "Novarum Development Partners", value: 175000000, notes: "$100-250M redevelopment. Up to 1,000 housing units." },
+  { name: "Yamasaki Building Hotel Conversion", address: "20 Washington Ave S, Minneapolis", lat: 44.9810, lng: -93.2650, neighborhood: "Downtown", type: "Commercial", status: "Planned", company: "TBD", siteOwner: "TBD", value: 30000000, notes: "Historic Yamasaki-designed building slated for hotel conversion." },
+  { name: "Indian Health Board – Menaandawiwe Wellness Campus", address: "2501 Franklin Ave E, Minneapolis", lat: 44.9620, lng: -93.2360, neighborhood: "Seward", type: "Public Facility", status: "Active", company: "TBD", siteOwner: "Indian Health Board of Minneapolis", value: 25500000, notes: "$25.5M new construction wellness campus." },
+  { name: "Little Earth Remodel", address: "2501 Cedar Ave S, Minneapolis", lat: 44.9560, lng: -93.2470, neighborhood: "Phillips", type: "Residential", status: "Active", company: "TBD", siteOwner: "Little Earth of United Tribes", value: 22900000, notes: "$22.9M remodel of only Indigenous-preference Section 8 housing in the US." },
+  { name: "Xcel Energy Chestnut Service Center", address: "1518 Chestnut Ave W, Minneapolis", lat: 44.9690, lng: -93.3050, neighborhood: "Bryn Mawr", type: "Commercial", status: "Active", company: "TBD", siteOwner: "Xcel Energy", value: 22800000, notes: "$22.8M new 4-story office building." },
+  { name: "Snelling Yards – 95 Family Housing Units", address: "3605 44th Ave E, Minneapolis", lat: 44.9330, lng: -93.2170, neighborhood: "Nokomis", type: "Residential", status: "Active", company: "TBD", siteOwner: "TBD", value: 18000000, notes: "$18M new construction of 95 family housing units." },
+  { name: "Hennepin Healthcare EMS Office & Garage", address: "701 Park Ave, Minneapolis", lat: 44.9720, lng: -93.2610, neighborhood: "Downtown", type: "Public Facility", status: "Active", company: "TBD", siteOwner: "Hennepin Healthcare", value: 23100000, notes: "$23.1M EMS office buildout and garage facility." },
+  { name: "Hennepin County Government Center Renovation", address: "300 6th St S, Minneapolis", lat: 44.9770, lng: -93.2680, neighborhood: "Downtown", type: "Public Facility", status: "Active", company: "KMS Construction / Dan Morris Construction", siteOwner: "Hennepin County", value: 10000000, notes: "Major renovation of Hennepin County Government Center." },
+  { name: "Linden Hills Library Renovation", address: "2900 W 43rd St, Minneapolis", lat: 44.9220, lng: -93.3110, neighborhood: "Linden Hills", type: "Public Facility", status: "Active", company: "TBD", siteOwner: "Hennepin County Library", value: 4790000, notes: "$4.79M renovation of Linden Hills Library branch." },
+  { name: "NorthPoint Health & Wellness Renovation", address: "1315 Penn Ave N, Minneapolis", lat: 44.9950, lng: -93.2940, neighborhood: "Near North", type: "Public Facility", status: "Active", company: "TBD", siteOwner: "Hennepin County", value: 375000, notes: "$375K restroom renovation." },
+  { name: "BPTS Pit Wall Project", address: "Hennepin County, MN", lat: 44.9600, lng: -93.3500, neighborhood: "Hennepin County", type: "Public Facility", status: "Active", company: "TBD", siteOwner: "Hennepin County", value: 1100000, notes: "$1.1M BPTS pit wall infrastructure project." },
+  { name: "Medina Envelope Restoration", address: "Medina, MN", lat: 45.0350, lng: -93.5700, neighborhood: "Medina", type: "Public Facility", status: "Active", company: "TBD", siteOwner: "Hennepin County", value: 1090000, notes: "$1.09M building envelope restoration." },
+  { name: "Owámniyomni Riverfront Restoration", address: "St Anthony Falls, Minneapolis", lat: 44.9830, lng: -93.2560, neighborhood: "Downtown", type: "Public Facility", status: "Active", company: "TBD", siteOwner: "Owámniyomni Okhódayapi (Dakota nonprofit)", value: 60000000, notes: "$60M Dakota-led riverfront restoration near St. Anthony Falls." },
+  { name: "Flannery Construction – Nicollet Ave Commercial", address: "3042 Nicollet Ave, Minneapolis", lat: 44.9500, lng: -93.2780, neighborhood: "Lyndale", type: "Commercial", status: "Active", company: "Flannery Construction", siteOwner: "TBD", value: 1200000, notes: "$1.2M commercial construction/renovation." },
+  { name: "Flannery Construction – 44th Ave N", address: "1500 44th Ave N, Minneapolis", lat: 45.0260, lng: -93.3160, neighborhood: "Lind-Bohanon", type: "Commercial", status: "Active", company: "Flannery Construction", siteOwner: "TBD", value: 672000, notes: "$672K commercial construction." },
+  { name: "Mortenson – 28th St E Projects", address: "800 28th St E, Minneapolis", lat: 44.9550, lng: -93.2310, neighborhood: "Seward", type: "Commercial", status: "Active", company: "Mortenson Construction", siteOwner: "TBD", value: 1539000, notes: "Two permits: $803K and $736K commercial projects." },
+  { name: "Cy-Con Inc – 5th Ave S", address: "700 5th Ave S, Minneapolis", lat: 44.9770, lng: -93.2730, neighborhood: "Downtown", type: "Commercial", status: "Active", company: "Cy-Con Inc", siteOwner: "TBD", value: 739000, notes: "$739K commercial project." },
+  { name: "Mission Construction – Chicago Ave TI", address: "2545 Chicago Ave, Minneapolis", lat: 44.9600, lng: -93.2620, neighborhood: "Phillips", type: "Commercial", status: "Active", company: "Mission Construction", siteOwner: "TBD", value: 190000, notes: "$190K commercial tenant improvement." },
+  { name: "Mission Construction – LaSalle Ave TI", address: "800 LaSalle Ave, Minneapolis", lat: 44.9750, lng: -93.2740, neighborhood: "Downtown", type: "Commercial", status: "Active", company: "Mission Construction", siteOwner: "TBD", value: 175000, notes: "$175K floor 18 commercial tenant improvement." },
+  { name: "Crawford Merz – Capella Tower TI", address: "80 8th St S, Minneapolis", lat: 44.9770, lng: -93.2710, neighborhood: "Downtown", type: "Commercial", status: "Active", company: "Crawford Merz LLC", siteOwner: "TBD", value: 850000, notes: "$850K commercial office remodel at Capella Tower." },
+  { name: "800 Washington Ave N – Multi-Tenant Buildout", address: "800 Washington Ave N, Minneapolis", lat: 44.9870, lng: -93.2810, neighborhood: "North Loop", type: "Commercial", status: "Active", company: "Mission Construction / Various", siteOwner: "TBD", value: 525000, notes: "$525K+ in permits for training room, office, and tenant buildouts." },
+  { name: "225 6th St S – Office Remodel", address: "225 6th St S, Minneapolis", lat: 44.9780, lng: -93.2680, neighborhood: "Downtown", type: "Commercial", status: "Active", company: "Greiner Construction / Crawford Merz", siteOwner: "TBD", value: 3000000, notes: "$3M+ commercial remodel. Multiple permits for multi-floor office renovations." },
+  { name: "1515 Park Ave – Apartment Renovation", address: "1515 Park Ave, Minneapolis", lat: 44.9680, lng: -93.2590, neighborhood: "Elliot Park", type: "Residential", status: "Active", company: "Becsom Corporation", siteOwner: "TBD", value: 2500000, notes: "$1-5M apartment building renovation." },
+  { name: "Penn & Lowry Redevelopment", address: "3200 Queen Ave N / 3211 Penn Ave N, Minneapolis", lat: 45.0120, lng: -93.3010, neighborhood: "Folwell", type: "Residential", status: "Planned", company: "TBD (HRA surplus properties)", siteOwner: "Minneapolis HRA", value: 500000, notes: "Redevelopment of HRA surplus properties." },
+  { name: "NEON Collective Kitchens", address: "West Broadway, Minneapolis", lat: 44.9990, lng: -93.2970, neighborhood: "North Minneapolis", type: "Commercial", status: "Active", company: "NEON (Northside Economic Opportunity Network)", siteOwner: "NEON", value: 250000, notes: "Shared commercial kitchen space on West Broadway." },
+  { name: "Hopkins Green Line TOD", address: "Downtown Hopkins, MN", lat: 44.9250, lng: -93.4000, neighborhood: "Hopkins", type: "Mixed-Use", status: "Planned", company: "TBD", siteOwner: "TBD", value: 25000000, notes: "Transit-oriented development along Green Line Extension corridor." },
+  { name: "Sherman Associates – 3-Tower Washington Ave Project", address: "111 Washington Ave S, Minneapolis", lat: 44.9810, lng: -93.2680, neighborhood: "Downtown", type: "Mixed-Use", status: "Planned", company: "Sherman Associates", siteOwner: "Sherman Associates", value: 400000000, notes: "$400M project: three towers replacing vacant Wells Fargo operations center." },
+  { name: "Zaria - 90-Unit Affordable Family Housing", address: "3033 Blaisdell Ave, Minneapolis", lat: 44.9430, lng: -93.2780, neighborhood: "Lyndale", type: "Residential", status: "Planned", company: "Noor Development Group / Project for Pride in Living", siteOwner: "Noor Development Group", value: 39670000, notes: "$39.7M new construction of 6-story, 90-unit affordable family housing." },
+  { name: "Logan Avenue Flats Senior Housing", address: "Logan Ave N, Minneapolis", lat: 45.0050, lng: -93.3050, neighborhood: "Near North", type: "Residential", status: "Planned", company: "James Archer / Matrix Development LLC", siteOwner: "James Archer / Matrix Development", value: 15000000, notes: "New construction of 48-unit senior housing." },
+  { name: "Flour Exchange Affordable Housing (Trellis)", address: "310 4th Ave S, Minneapolis", lat: 44.9785, lng: -93.2640, neighborhood: "Downtown East", type: "Residential", status: "Planned", company: "Trellis Co.", siteOwner: "Trellis Co.", value: 35000000, notes: "New construction of 110 units of affordable housing." },
+  { name: "Community Corner - Brooklyn Center", address: "Brooklyn Center, MN", lat: 45.0760, lng: -93.3330, neighborhood: "Brooklyn Center", type: "Residential", status: "Planned", company: "New Generations LLC / VY Enterprise LLC", siteOwner: "New Generations LLC", value: 12000000, notes: "New construction of 31 units." },
+  { name: "PRG New Home Opportunities", address: "Various locations, Minneapolis", lat: 44.9650, lng: -93.2700, neighborhood: "Various", type: "Residential", status: "Planned", company: "PRG, Inc.", siteOwner: "PRG, Inc.", value: 1500000, notes: "New construction of 5 single-family homes. Affordable homeownership." },
+  { name: "Lindquist Apartments Preservation", address: "Minneapolis, MN", lat: 44.9700, lng: -93.2650, neighborhood: "Downtown", type: "Residential", status: "Active", company: "RS EDEN", siteOwner: "RS EDEN", value: 5000000, notes: "Preservation/rehab of 26 units." },
+  { name: "3561 Minnehaha Net-Zero Apartments", address: "3561 Minnehaha Ave, Minneapolis", lat: 44.9410, lng: -93.2310, neighborhood: "Standish", type: "Residential", status: "Active", company: "Footprint Development", siteOwner: "Footprint Development", value: 8600000, notes: "$8.6M new construction: 4-story, 32 apartments. Net-zero energy, Passive House certified." },
+  { name: "The Rosalyn - Bloomington Senior Housing", address: "Lyndale Ave S and American Blvd, Bloomington", lat: 44.8540, lng: -93.2880, neighborhood: "Bloomington", type: "Residential", status: "Active", company: "Schafer Richardson", siteOwner: "Schafer Richardson", value: 35000000, notes: "128-unit affordable senior (55+) housing." },
+  { name: "MPHA Scattered Site Exterior Rehab", address: "Various locations, Minneapolis", lat: 44.9800, lng: -93.2800, neighborhood: "Various", type: "Residential", status: "Active", company: "Minneapolis Public Housing Authority", siteOwner: "MPHA", value: 5000000, notes: "$5M grant for exterior rehab at approximately 60 scattered-site units." },
+  { name: "MPHA Windom Triplex and Duplex", address: "Windom neighborhood, Minneapolis", lat: 44.9170, lng: -93.2890, neighborhood: "Windom", type: "Residential", status: "Active", company: "Minneapolis Public Housing Authority", siteOwner: "MPHA", value: 1200000, notes: "New triplex replacing single-family home." },
+  { name: "Land Bank Twin Cities - Value Gap Program", address: "Various locations, Minneapolis", lat: 44.9550, lng: -93.2650, neighborhood: "Various", type: "Residential", status: "Active", company: "Land Bank Twin Cities / PRG, Inc.", siteOwner: "Land Bank Twin Cities", value: 1610000, notes: "Acquisition, rehab and resale of 7 homes." },
+  { name: "Hennepin County HRA Healthy Homes", address: "Various locations, Hennepin County", lat: 44.9600, lng: -93.3200, neighborhood: "Hennepin County", type: "Residential", status: "Active", company: "Hennepin County HRA", siteOwner: "Various homeowners", value: 600000, notes: "Owner-occupied rehab assistance for 12 units." },
+  { name: "Habitat for Humanity - Scattered New Construction", address: "Various locations, Twin Cities", lat: 44.9700, lng: -93.3000, neighborhood: "Various", type: "Residential", status: "Active", company: "Twin Cities Habitat for Humanity", siteOwner: "Habitat for Humanity", value: 1500000, notes: "New construction of 5 homes, rehab of 10 homes." },
+  { name: "Footprint Development - Grand St NE", address: "2911 Grand St NE, Minneapolis", lat: 44.9980, lng: -93.2360, neighborhood: "Northeast", type: "Residential", status: "Active", company: "Footprint Development", siteOwner: "Footprint Development", value: 2500000, notes: "Renovation of duplex plus new 6-unit apartments, net-zero energy." },
+  { name: "Solstice Northeast - Van Buren St", address: "635 Van Buren St NE, Minneapolis", lat: 44.9960, lng: -93.2440, neighborhood: "Northeast", type: "Residential", status: "Active", company: "Footprint Development", siteOwner: "Footprint Development", value: 2000000, notes: "Minnesota first Passive House certified multifamily project." },
+];
+// ═══════════════════════════════════════════════════════════════
+// HENNEPIN COUNTY CONSTRUCTION TRACKER — Main App
+// GitHub Pages version (static, no backend)
+// ═══════════════════════════════════════════════════════════════
+
+// ── Map init ──
+const map = L.map('map', { zoomControl: true }).setView([44.9600, -93.3400], 11);
+
+// Tile layers — free, no API key needed
+const osmStandard = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+  maxZoom: 19,
+});
+
+const osmDark = L.tileLayer('https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png', {
+  attribution: '&copy; OpenStreetMap &copy; Stadia Maps',
+  maxZoom: 19,
+});
+
+const osmTopo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+  attribution: '&copy; OpenStreetMap &copy; OpenTopoMap',
+  maxZoom: 17,
+});
+
+// Default to OSM Streets (most reliable, no key needed)
+osmStandard.addTo(map);
+
+L.control.layers({
+  'Streets (OSM)': osmStandard,
+  'Dark (Stadia)': osmDark,
+  'Topo': osmTopo,
+}, null, { position: 'topright' }).addTo(map);
+
+// ── Drawing tools ──
+const drawnItems = new L.FeatureGroup();
+map.addLayer(drawnItems);
+
+const drawControl = new L.Control.Draw({
+  position: 'topright',
+  draw: {
+    polygon: { shapeOptions: { color: '#e87a1e', weight: 2, fillOpacity: 0.15 } },
+    rectangle: { shapeOptions: { color: '#e87a1e', weight: 2, fillOpacity: 0.15 } },
+    polyline: { shapeOptions: { color: '#f59b4d', weight: 4 } },
+    circle: false, circlemarker: false, marker: false,
+  },
+  edit: { featureGroup: drawnItems },
+});
+map.addControl(drawControl);
+
+// Status legend
+const legend = L.control({ position: 'bottomright' });
+legend.onAdd = function () {
+  const div = L.DomUtil.create('div', 'legend-box');
+  div.innerHTML = `
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px 14px;font-size:.78rem;line-height:1.8;min-width:120px;">
+      <div style="font-weight:600;margin-bottom:4px;color:var(--text);">Project Status</div>
+      <div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#2ecc71;margin-right:6px;"></span>Active</div>
+      <div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#3498db;margin-right:6px;"></span>Planned</div>
+      <div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#f1c40f;margin-right:6px;"></span>On Hold</div>
+      <div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#9ba1b5;margin-right:6px;opacity:.6"></span>Completed</div>
+      <div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#e74c3c;margin-right:6px;opacity:.6"></span>Stalled</div>
+      <div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#8e44ad;margin-right:6px;opacity:.6"></span>Demolished</div>
+    </div>`;
+  return div;
+};
+legend.addTo(map);
+
+// Drawing events
+map.on(L.Draw.Event.CREATED, (e) => {
+  const layer = e.layer;
+  const name = prompt('Label for this area (e.g. "Job site perimeter", "Access road"):');
+  if (name) layer.bindTooltip(name, { permanent: true, className: 'draw-label' });
+  drawnItems.addLayer(layer);
+  saveDrawnShapes();
+});
+
+function saveDrawnShapes() {
+  try { localStorage.setItem('construction_drawn_shapes', JSON.stringify(drawnItems.toGeoJSON())); } catch(e) {}
+}
+
+// Restore drawn shapes
+try {
+  const saved = JSON.parse(localStorage.getItem('construction_drawn_shapes'));
+  if (saved && saved.features) {
+    L.geoJSON(saved, {
+      style: { color: '#e87a1e', weight: 2, fillOpacity: 0.15 },
+      onEachFeature: (f, layer) => {
+        if (f.properties?.name) layer.bindTooltip(f.properties.name, { permanent: true });
+      }
+    }).eachLayer(l => drawnItems.addLayer(l));
+  }
+} catch(e) {}
+
+// ── State ──
+let allSites = [];
+let markers = [];
+let heatLayer = null;
+
+// ── Load data ──
+function loadData() {
+  // SEED_SITES is loaded from js/sites.js
+  allSites = SEED_SITES.map((s, i) => ({ id: `site-${i}`, fields: s }));
+
+  // Also load any locally-added sites
+  try {
+    const local = JSON.parse(localStorage.getItem('construction_local_sites') || '[]');
+    local.forEach((s, i) => allSites.push({ id: `local-${i}`, fields: s }));
+  } catch(e) {}
+
+  populateFilters();
+  renderMap();
+  updateStats();
+  document.getElementById('site-count-badge').textContent = `${allSites.length} projects tracked`;
+}
+
+// ── Populate filter dropdowns ──
+function populateFilters() {
+  const neighborhoods = new Set();
+  const companies = new Set();
+  const owners = new Set();
+  const types = new Set();
+
+  allSites.forEach(s => {
+    const f = s.fields || s;
+    if (f.neighborhood) neighborhoods.add(f.neighborhood);
+    if (f.company) companies.add(f.company);
+    if (f.siteOwner) owners.add(f.siteOwner);
+    if (f.type) types.add(f.type);
+  });
+
+  fillSelect('filter-neighborhood', neighborhoods, 'All Neighborhoods');
+  fillSelect('filter-company', companies, 'All Companies');
+  fillSelect('filter-owner', owners, 'All Property Owners');
+  fillSelect('filter-type', types, 'All Types');
+}
+
+function fillSelect(id, items, placeholder) {
+  const sel = document.getElementById(id);
+  sel.innerHTML = `<option value="">${placeholder}</option>`;
+  [...items].sort().forEach(v => {
+    sel.innerHTML += `<option value="${v}">${v}</option>`;
+  });
+}
+
+// ── Filter logic ──
+function getFilteredSites() {
+  const nh = document.getElementById('filter-neighborhood').value;
+  const co = document.getElementById('filter-company').value;
+  const ow = document.getElementById('filter-owner').value;
+  const st = document.getElementById('filter-status').value;
+  const ty = document.getElementById('filter-type').value;
+  const q = document.getElementById('filter-search').value.toLowerCase();
+
+  return allSites.filter(s => {
+    const f = s.fields || s;
+    if (nh && f.neighborhood !== nh) return false;
+    if (co && f.company !== co) return false;
+    if (ow && f.siteOwner !== ow) return false;
+    if (st && f.status !== st) return false;
+    if (ty && f.type !== ty) return false;
+    if (q) {
+      const text = JSON.stringify(f).toLowerCase();
+      if (!text.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+// ── Render map markers + heatmap ──
+function renderMap() {
+  markers.forEach(m => map.removeLayer(m));
+  markers = [];
+  if (heatLayer) map.removeLayer(heatLayer);
+
+  const filtered = getFilteredSites();
+  const heatPoints = [];
+
+  filtered.forEach(s => {
+    const f = s.fields || s;
+    if (!f.lat || !f.lng) return;
+
+    heatPoints.push([f.lat, f.lng, f.value ? Math.min(f.value / 5000000, 1) : 0.3]);
+
+    const color = f.status === 'Active' ? '#2ecc71' :
+                  f.status === 'Planned' ? '#3498db' :
+                  f.status === 'On Hold' ? '#f1c40f' :
+                  f.status === 'Stalled' ? '#e74c3c' :
+                  f.status === 'Demolished' ? '#8e44ad' : '#9ba1b5';
+    const opacity = ['Completed','Demolished','Stalled'].includes(f.status) ? 0.45 : 0.8;
+
+    const marker = L.circleMarker([f.lat, f.lng], {
+      radius: Math.max(6, Math.min(14, (f.value || 1000000) / 5000000 * 14)),
+      fillColor: color, color: '#fff', weight: 1.5, fillOpacity: opacity,
+    }).addTo(map);
+
+    marker.bindPopup(`
+      <b>${f.name || 'Unnamed Site'}</b><br>
+      ${f.address || ''}<br>
+      <span style="color:${color}">● ${f.status || 'Unknown'}</span>
+      ${f.value ? ' · $' + (f.value / 1000000).toFixed(1) + 'M' : ''}<br>
+      <a href="#" onclick="openDetail('${s.id}'); return false;" style="color:#e87a1e">View Details →</a>
+    `);
+
+    markers.push(marker);
+  });
+
+  if (heatPoints.length > 0) {
+    heatLayer = L.heatLayer(heatPoints, {
+      radius: 30, blur: 20, maxZoom: 15,
+      gradient: { 0.2: '#1a1a8a', 0.4: '#e87a1e', 0.6: '#f59b4d', 0.8: '#f1c40f', 1.0: '#e74c3c' },
+    }).addTo(map);
+  }
+}
+
+// ── Stats ──
+function updateStats() {
+  const sites = getFilteredSites();
+  document.getElementById('stat-sites').textContent = sites.length;
+
+  const companies = new Set(sites.map(s => (s.fields || s).company).filter(Boolean));
+  document.getElementById('stat-companies').textContent = companies.size;
+
+  const totalValue = sites.reduce((sum, s) => sum + ((s.fields || s).value || 0), 0);
+  document.getElementById('stat-value').textContent = totalValue >= 1e9
+    ? '$' + (totalValue / 1e9).toFixed(1) + 'B'
+    : '$' + (totalValue / 1e6).toFixed(0) + 'M';
+
+  const active = sites.filter(s => (s.fields || s).status === 'Active').length;
+  document.getElementById('stat-active').textContent = active;
+
+  const planned = sites.filter(s => (s.fields || s).status === 'Planned').length;
+  document.getElementById('stat-planned').textContent = planned;
+}
+
+// ── Detail panel ──
+function openDetail(siteId) {
+  const site = allSites.find(s => s.id === siteId);
+  if (!site) return;
+  const f = site.fields || site;
+
+  const statusClass = f.status === 'Active' ? 'badge-active' :
+                      f.status === 'Planned' ? 'badge-planned' :
+                      f.status === 'On Hold' ? 'badge-onhold' :
+                      f.status === 'Stalled' ? 'badge-stalled' :
+                      f.status === 'Demolished' ? 'badge-demolished' : 'badge-completed';
+
+  document.getElementById('detail-title').textContent = f.name || 'Site Details';
+
+  let html = `
+    <div class="detail-section">
+      <h3>Project Info</h3>
+      <div class="detail-row"><span class="lbl">Status</span><span class="val"><span class="badge ${statusClass}">${f.status || '—'}</span></span></div>
+      <div class="detail-row"><span class="lbl">Address</span><span class="val">${f.address || '—'}</span></div>
+      <div class="detail-row"><span class="lbl">Neighborhood</span><span class="val">${f.neighborhood || '—'}</span></div>
+      <div class="detail-row"><span class="lbl">Type</span><span class="val">${f.type || '—'}</span></div>
+      <div class="detail-row"><span class="lbl">Estimated Value</span><span class="val">${f.value ? '$' + f.value.toLocaleString() : '—'}</span></div>
+    </div>
+    <div class="detail-section">
+      <h3>Ownership & Contractors</h3>
+      <div class="detail-row"><span class="lbl">Site Owner / Client</span><span class="val">${f.siteOwner || '—'}</span></div>
+      <div class="detail-row"><span class="lbl">Construction Company</span><span class="val">${f.company || '—'}</span></div>
+    </div>`;
+
+  if (f.notes) {
+    html += `
+    <div class="detail-section">
+      <h3>Notes</h3>
+      <p style="font-size:.85rem;line-height:1.5;color:var(--text2)">${f.notes}</p>
+    </div>`;
+  }
+
+  document.getElementById('detail-body').innerHTML = html;
+  document.getElementById('detail-panel').classList.add('open');
+  document.getElementById('backdrop').classList.add('open');
+  map.closePopup();
+}
+
+function closeDetail() {
+  document.getElementById('detail-panel').classList.remove('open');
+  document.getElementById('backdrop').classList.remove('open');
+}
+
+// ── Add Site modal ──
+function openAddSiteModal() { document.getElementById('add-site-modal').classList.add('open'); }
+function closeAddSiteModal() { document.getElementById('add-site-modal').classList.remove('open'); }
+
+function submitNewSite() {
+  const fields = {
+    name: document.getElementById('new-name').value,
+    address: document.getElementById('new-address').value,
+    lat: parseFloat(document.getElementById('new-lat').value),
+    lng: parseFloat(document.getElementById('new-lng').value),
+    neighborhood: document.getElementById('new-neighborhood').value,
+    type: document.getElementById('new-type').value,
+    status: document.getElementById('new-status').value,
+    company: document.getElementById('new-company').value,
+    siteOwner: document.getElementById('new-site-owner').value,
+    value: parseInt(document.getElementById('new-value').value) || 0,
+    notes: document.getElementById('new-notes').value,
+  };
+
+  if (!fields.name || !fields.address || !fields.lat || !fields.lng) {
+    alert('Please fill in at least Site Name, Address, Latitude and Longitude.');
+    return;
+  }
+
+  // Save to localStorage (persists across visits)
+  try {
+    const local = JSON.parse(localStorage.getItem('construction_local_sites') || '[]');
+    local.push(fields);
+    localStorage.setItem('construction_local_sites', JSON.stringify(local));
+  } catch(e) {}
+
+  allSites.push({ id: `local-${Date.now()}`, fields });
+  closeAddSiteModal();
+  populateFilters();
+  renderMap();
+  updateStats();
+  document.getElementById('site-count-badge').textContent = `${allSites.length} projects tracked`;
+}
+
+// ── CSV export ──
+function exportCSV() {
+  const filtered = getFilteredSites();
+  const headers = ['Name','Address','Neighborhood','Type','Status','Company','Site Owner','Value','Lat','Lng','Notes'];
+  let csv = headers.join(',') + '\n';
+
+  filtered.forEach(s => {
+    const f = s.fields || s;
+    const row = [
+      f.name, f.address, f.neighborhood, f.type, f.status,
+      f.company, f.siteOwner, f.value || '', f.lat || '', f.lng || '', f.notes || ''
+    ].map(v => `"${(v || '').toString().replace(/"/g, '""')}"`);
+    csv += row.join(',') + '\n';
+  });
+
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `hennepin-construction-${new Date().toISOString().slice(0,10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ── Filter event listeners ──
+['filter-neighborhood','filter-company','filter-owner','filter-status','filter-type'].forEach(id => {
+  document.getElementById(id).addEventListener('change', () => { renderMap(); updateStats(); });
+});
+document.getElementById('filter-search').addEventListener('input', () => { renderMap(); updateStats(); });
+
+// ── Init ──
+loadData();
+</script>
+</body>
+</html>
